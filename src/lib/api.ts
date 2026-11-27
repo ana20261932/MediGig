@@ -1,9 +1,10 @@
 import type {
   AiReply, Announcement, Booking, Campaign, Freelancer, Hirer, HubData, IntegrationConfig,
-  MeResponse, Notification, Post, ProfessionalCard, Role, Transaction, User, Wallet,
+  MeResponse, Notification, Post, ProfessionalCard, RbacInfo, RbacRole, Role, Transaction, User, Wallet,
 } from './types';
 
-const TOKEN_KEY = 'medigig_token';
+// Session token is held strictly in JS memory; persistence across reloads uses HttpOnly cookie.
+let inMemoryToken: string | null = null;
 
 export class ApiError extends Error {
   status: number;
@@ -15,19 +16,22 @@ export class ApiError extends Error {
   }
 }
 
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
+export const getToken = () => inMemoryToken;
 export const setToken = (t: string | null) => {
-  if (t) localStorage.setItem(TOKEN_KEY, t);
-  else localStorage.removeItem(TOKEN_KEY);
+  inMemoryToken = t;
 };
 
 async function request<T>(path: string, options: { method?: string; body?: any; auth?: boolean } = {}): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
   const token = getToken();
   if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(path, {
     method: options.method || 'GET',
     headers,
+    credentials: 'same-origin',
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   let data: any = null;
@@ -46,10 +50,13 @@ export const api = {
   health: () => request<any>('/api/health', { auth: false }),
   stats: () => request<{ professionals: number; practices: number; gigs: number; paidOutCents: number; avgFillHours: number; cities: number }>('/api/stats', { auth: false }),
 
+  authkitUrl: () => request<{ configured: boolean; url: string | null; callbackUrl: string }>('/api/auth/workos/authorize?format=json', { auth: false }),
+  confirmPasswordReset: (token: string, newPassword: string) =>
+    request<{ ok: boolean; email?: string | null }>('/api/auth/workos/reset-password', { method: 'POST', body: { token, newPassword }, auth: false }),
   login: (email: string, password: string) =>
-    request<{ token: string; user: User }>('/api/auth/login', { method: 'POST', body: { email, password } }),
+    request<{ token: string; user: User; rbac?: RbacInfo }>('/api/auth/login', { method: 'POST', body: { email, password } }),
   register: (body: Record<string, any>) =>
-    request<{ token: string; user: User }>('/api/auth/register', { method: 'POST', body }),
+    request<{ token: string; user: User; rbac?: RbacInfo; workos?: any }>('/api/auth/register', { method: 'POST', body }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   me: () => request<MeResponse>('/api/me'),
 
@@ -101,7 +108,14 @@ export const api = {
   submitDemoLead: (body: { name: string; email: string; organization?: string; staffSize?: string }) =>
     request<{ ok: boolean }>('/api/demo-leads', { method: 'POST', body, auth: false }),
 
+  workosStatus: () => request<{ configured: boolean; authkitEnabled?: boolean; callbackUrl?: string; usersCount: number; orgsCount: number; roles?: { id: string; slug: string; name: string; description?: string; permissions: string[] }[]; users: { id: string; email: string; firstName: string; lastName: string; emailVerified: boolean; createdAt: string; metadata?: Record<string, any> }[]; error?: string }>('/api/workos/status'),
+  workosRoles: () => request<{ roles: { id: string; slug: string; name: string; description?: string; permissions: string[] }[]; currentRbac: RbacInfo; authkitEnabled: boolean; callbackUrl: string }>('/api/workos/roles'),
+  adminOverview: () => request<{ authorized: boolean; rbacRole: RbacRole; managedUsers: { id: string; name: string; email: string; role: Role; rbacRole: RbacRole; landingPath: string; city: string; workosUserId: string | null }[]; workosRoles: any[]; metrics: any }>('/api/admin/overview'),
+  assignRbacRole: (userId: string, rbacRole: RbacRole) => request<{ user: User; rbac: RbacInfo; workos: any }>('/api/admin/assign-role', { method: 'POST', body: { userId, rbacRole } }),
+  provisionUser: (body: { name: string; email: string; password: string; role: Role; city: string; phone?: string; profession?: string; specialty?: string; dailyRateCents?: number; practiceName?: string; practiceType?: string }) =>
+    request<{ user: User; workos: { provisioned: boolean; userId: string | null; orgId: string | null; error?: string } }>('/api/hub/provision-user', { method: 'POST', body }),
+
   resetDemo: () => request<{ ok: boolean }>('/api/demo/reset', { method: 'POST' }),
 };
 
-export type { Role };
+export type { Role, RbacRole, RbacInfo };

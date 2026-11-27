@@ -299,3 +299,162 @@ export async function syncDbToSupabase(db) {
     console.warn('[supabase sync error]:', err?.message || err);
   }
 }
+
+let lastHydratedAt = 0;
+export async function hydrateFromSupabase(db, force = false) {
+  const client = getSupabase();
+  if (!client) return false;
+  if (!force && Date.now() - lastHydratedAt < 5000) return false;
+  lastHydratedAt = Date.now();
+  try {
+    const [uRes, fRes, hRes, pRes, bRes] = await Promise.all([
+      client.from('users').select('*'),
+      client.from('freelancers').select('*'),
+      client.from('hirers').select('*'),
+      client.from('posts').select('*'),
+      client.from('bookings').select('*'),
+    ]);
+
+    if (Array.isArray(uRes.data) && uRes.data.length) {
+      for (const r of uRes.data) {
+        const mapped = {
+          id: r.id,
+          name: r.name,
+          email: r.email,
+          phone: r.phone || '',
+          role: r.role || 'freelancer',
+          passwordHash: r.password_hash || '',
+          city: r.city || 'Johannesburg',
+          walletCents: Number(r.wallet_cents || 0),
+          initials: r.initials || '',
+          avatarUrl: r.avatar_url || undefined,
+          verified: Boolean(r.verified),
+          createdAt: r.created_at || new Date().toISOString(),
+        };
+        const idx = db.users.findIndex((u) => u.id === mapped.id);
+        if (idx >= 0) db.users[idx] = { ...db.users[idx], ...mapped };
+        else db.users.push(mapped);
+      }
+    }
+
+    if (Array.isArray(fRes.data) && fRes.data.length) {
+      for (const r of fRes.data) {
+        const mapped = {
+          userId: r.user_id,
+          profession: r.profession || 'General Practitioner',
+          specialty: r.specialty || 'General Practice',
+          yearsExperience: Number(r.years_experience || 0),
+          dailyRateCents: Number(r.daily_rate_cents || 150000),
+          maxDistanceKm: Number(r.max_distance_km || 50),
+          availableDates: r.available_dates || [],
+          skills: r.skills || [],
+          education: r.education || [],
+          certifications: r.certifications || [],
+          bio: r.bio || '',
+          rating: Number(r.rating || 5),
+          reviewsCount: Number(r.reviews_count || 0),
+          completedGigs: Number(r.completed_gigs || 0),
+          verified: Boolean(r.verified),
+          city: r.city || '',
+          lat: r.lat ?? null,
+          lng: r.lng ?? null,
+        };
+        const idx = db.freelancers.findIndex((f) => f.userId === mapped.userId);
+        if (idx >= 0) db.freelancers[idx] = { ...db.freelancers[idx], ...mapped };
+        else db.freelancers.push(mapped);
+      }
+    }
+
+    if (Array.isArray(hRes.data) && hRes.data.length) {
+      for (const r of hRes.data) {
+        const mapped = {
+          userId: r.user_id,
+          practiceName: r.practice_name || '',
+          practiceType: r.practice_type || '',
+          registrationNumber: r.registration_number || '',
+          contactPerson: r.contact_person || '',
+          city: r.city || '',
+          address: r.address || '',
+          staffCount: Number(r.staff_count || 0),
+        };
+        const idx = db.hirers.findIndex((h) => h.userId === mapped.userId);
+        if (idx >= 0) db.hirers[idx] = { ...db.hirers[idx], ...mapped };
+        else db.hirers.push(mapped);
+      }
+    }
+
+    if (Array.isArray(pRes.data) && pRes.data.length) {
+      for (const r of pRes.data) {
+        const mapped = {
+          id: r.id,
+          hirerId: r.hirer_id,
+          title: r.title || '',
+          profession: r.profession || '',
+          specialty: r.specialty || '',
+          city: r.city || '',
+          dateStart: r.date_start || '',
+          dateEnd: r.date_end || '',
+          timeSlot: r.time_slot || '',
+          rateCents: Number(r.rate_cents || 0),
+          notes: r.notes || '',
+          autoSchedule: Boolean(r.auto_schedule),
+          status: r.status || 'open',
+          createdAt: r.created_at || new Date().toISOString(),
+        };
+        const idx = db.posts.findIndex((p) => p.id === mapped.id);
+        if (idx >= 0) db.posts[idx] = { ...db.posts[idx], ...mapped };
+        else db.posts.push(mapped);
+      }
+    }
+
+    if (Array.isArray(bRes.data) && bRes.data.length) {
+      for (const r of bRes.data) {
+        const mapped = {
+          id: r.id,
+          ref: r.ref || '',
+          hirerId: r.hirer_id,
+          freelancerId: r.freelancer_id,
+          roleTitle: r.role_title || '',
+          dateStart: r.date_start || '',
+          dateEnd: r.date_end || '',
+          timeSlot: r.time_slot || '',
+          days: Number(r.days || 1),
+          rateCents: Number(r.rate_cents || 0),
+          serviceFeeCents: Number(r.service_fee_cents || 0),
+          totalCents: Number(r.total_cents || 0),
+          status: r.status || 'requested',
+          escrowCents: Number(r.escrow_cents || 0),
+          fastPayoutFeeCents: Number(r.fast_payout_fee_cents || 0),
+          location: r.location || '',
+          city: r.city || '',
+          distanceKm: r.distance_km ?? null,
+          shiftType: r.shift_type || '',
+          notes: r.notes || '',
+          rating: r.rating ?? null,
+          review: r.review ?? null,
+          feedbackByPro: r.feedback_by_pro || null,
+          timeline: r.timeline || [],
+          preShiftPack: r.pre_shift_pack || {},
+          timeTracking: r.time_tracking || {},
+          messages: r.messages || [],
+          expenses: r.expenses || [],
+          swapRequest: r.swap_request || null,
+          atsStage: r.ats_stage || 'screening',
+          acceptedAt: r.accepted_at || null,
+          completedAt: r.completed_at || null,
+          releaseAt: r.release_at || null,
+          releasedAt: r.released_at || null,
+          createdAt: r.created_at || new Date().toISOString(),
+        };
+        const idx = db.bookings.findIndex((b) => b.id === mapped.id);
+        if (idx >= 0) db.bookings[idx] = { ...db.bookings[idx], ...mapped };
+        else db.bookings.push(mapped);
+      }
+    }
+
+    return true;
+  } catch (err) {
+    console.warn('[supabase hydrate error]:', err?.message || err);
+    return false;
+  }
+}

@@ -4,9 +4,21 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import db, {
-  persist, resetDb, hashPassword, verifyPassword, id, token, isoNow,
+  persist, flushPersist, resetDb, hashPassword, verifyPassword, id, token, isoNow,
   addBusinessDays, cityCoords, haversineKm, SERVICE_FEE_RATE, UPLOAD_DIR, DB_FILE,
 } from './db.js';
+import { hydrateFromSupabase } from './supabase.js';
+import {
+  authenticateAuthKitCode,
+  confirmWorkosPasswordReset,
+  getAuthKitAuthorizeUrl,
+  listWorkosRoles,
+  medigigRoleFromWorkosRole,
+  provisionWorkosAccount,
+  rbacForMedigigRole,
+  updateWorkosUserRbacRole,
+  workosStatus,
+} from './workos.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -27,6 +39,11 @@ const IS_PROD = process.env.NODE_ENV === 'production';
     process.env[key] = val;
   }
 })();
+
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE = 'medigig_session';
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const revokedJtis = new Set();
 
 const AI_PROVIDER = (process.env.AI_PROVIDER || 'zai').toLowerCase();
 const AI_MODEL = process.env.AI_MODEL || 'glm-4.5';
@@ -54,6 +71,98 @@ function send(res, status, data, headers = {}) {
 
 function sendErr(res, status, message, extra = {}) {
   send(res, status, { error: message, ...extra });
+}
+
+function signJwt(payload, expiresInSec = 60 * 60 * 24 * 7) {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const iat = Math.floor(Date.now() / 1000);
+  const claims = Buffer.from(JSON.stringify({ ...payload, iat, exp: iat + expiresInSec })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`${header}.${claims}`).digest('base64url');
+  return `${header}.${claims}.${sig}`;
+}
+
+function verifyJwt(jwt) {
+  if (!jwt || typeof jwt !== 'string') return null;
+  const parts = jwt.split('.');
+  if (parts.length !== 3) return null;
+  const [header, claims, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`${header}.${claims}`).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8'));
+    if (parsed.exp && parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || '';
+  const out = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+  }
+  return out;
+}
+
+function isHttpsRequest(req) {
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  if (xfProto === 'https') return true;
+  if (req.socket?.encrypted) return true;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  return Boolean(host && !/^localhost(:|$)|^127\.0\.0\.1(:|$)/i.test(host));
+}
+
+function requestOriginUrl(req) {
+  const proto = isHttpsRequest(req) ? 'https' : 'http';
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function appendSetCookie(res, cookieStr) {
+  const prev = res.getHeader('Set-Cookie');
+  if (!prev) res.setHeader('Set-Cookie', cookieStr);
+  else if (Array.isArray(prev)) res.setHeader('Set-Cookie', [...prev, cookieStr]);
+  else res.setHeader('Set-Cookie', [prev, cookieStr]);
+}
+
+function setSessionCookie(req, res, jwt, maxAgeSec = 60 * 60 * 24 * 7) {
+  const secure = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE}=${encodeURIComponent(jwt)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSec}`,
+    secure ? 'Secure; SameSite=None; Partitioned' : 'SameSite=Lax',
+  ];
+  appendSetCookie(res, attrs.join('; '));
+}
+
+function issueSession(user, req, res) {
+  const jti = token();
+  const rbac = rbacForMedigigRole(user.role);
+  const h = findHirer(user.id);
+  const jwt = signJwt({
+    jti,
+    sub: user.id,
+    email: user.email,
+    role: rbac.rbacRole,
+    medigig_role: user.role,
+    permissions: rbac.permissions,
+    landing_path: rbac.landingPath,
+    workos_user_id: user.workosUserId || null,
+    org_id: h?.workosOrgId || null,
+  });
+  db.sessions.push({ token: jti, userId: user.id, createdAt: nowIso() });
+  setSessionCookie(req, res, jwt);
+  return { jwt, jti, rbac };
 }
 
 async function readBody(req, limit = 10 * 1024 * 1024) {
@@ -87,7 +196,8 @@ async function readBody(req, limit = 10 * 1024 * 1024) {
 function publicUser(u) {
   if (!u) return null;
   const { passwordHash, ...rest } = u;
-  return rest;
+  const rbac = rbacForMedigigRole(u.role);
+  return { ...rest, rbacRole: rbac.rbacRole };
 }
 
 function findUser(userId) {
@@ -102,19 +212,73 @@ function findHirer(userId) {
   return db.hirers.find((h) => h.userId === userId);
 }
 
-function authUser(req) {
+function extractAuthToken(req) {
   const header = req.headers.authorization || '';
-  const raw = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (header.startsWith('Bearer ')) return { raw: header.slice(7).trim(), via: 'bearer' };
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE]) return { raw: cookies[SESSION_COOKIE], via: 'cookie' };
+  return { raw: '', via: 'none' };
+}
+
+function hasValidCsrfForCookieMutation(req) {
+  if (req.headers['x-requested-with'] === 'XMLHttpRequest') return true;
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    const oHost = new URL(origin).host;
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    return Boolean(expectedHost && oHost === expectedHost);
+  } catch {
+    return false;
+  }
+}
+
+function authContext(req) {
+  const { raw, via } = extractAuthToken(req);
   if (!raw) return null;
+  const claims = verifyJwt(raw);
+  if (claims?.sub) {
+    if (claims.jti && revokedJtis.has(claims.jti)) return null;
+    if (claims.jti && !IS_VERCEL && !db.sessions.some((s) => s.token === claims.jti)) return null;
+    const user = findUser(claims.sub);
+    if (!user) return null;
+    return { user, via, claims, rbac: rbacForMedigigRole(user.role) };
+  }
   const session = db.sessions.find((s) => s.token === raw);
   if (!session) return null;
-  return findUser(session.userId) || null;
+  const user = findUser(session.userId);
+  if (!user) return null;
+  return { user, via, claims: null, rbac: rbacForMedigigRole(user.role) };
+}
+
+function authUser(req) {
+  return authContext(req)?.user || null;
 }
 
 function requireAuth(req, res) {
-  const user = authUser(req);
-  if (!user) {
+  const ctx = authContext(req);
+  if (!ctx?.user) {
     sendErr(res, 401, 'Please sign in to continue.');
+    return null;
+  }
+  const method = req.method || 'GET';
+  if (ctx.via === 'cookie' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !hasValidCsrfForCookieMutation(req)) {
+    sendErr(res, 403, 'Missing CSRF verification header or matching origin.');
+    return null;
+  }
+  return ctx.user;
+}
+
+function requireAdmin(req, res) {
+  const user = requireAuth(req, res);
+  if (!user) return null;
+  const rbac = rbacForMedigigRole(user.role);
+  if (rbac.rbacRole !== 'admin') {
+    sendErr(res, 403, 'Access denied: admin role required.', {
+      requiredRole: 'admin',
+      actualRole: rbac.rbacRole,
+      redirectTo: rbac.landingPath,
+    });
     return null;
   }
   return user;
@@ -362,9 +526,20 @@ const server = http.createServer(async (req, res) => {
   const pathname = decodeURIComponent(url.pathname);
   const method = req.method || 'GET';
 
-  // CORS (dev)
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  // Strict origin CORS (no wildcard on credentialed endpoints)
+  const reqOrigin = req.headers.origin;
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (reqOrigin) {
+    try {
+      const originHost = new URL(reqOrigin).host;
+      if (originHost === hostHeader || /^localhost:(3000|5173)$/.test(originHost)) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+      }
+    } catch {}
+  }
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   if (method === 'OPTIONS') {
     res.writeHead(204);
@@ -372,6 +547,10 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (IS_VERCEL && pathname.startsWith('/api')) {
+      await hydrateFromSupabase(db);
+    }
+
     // static uploads
     if (pathname.startsWith('/uploads/')) {
       const name = path.basename(pathname);
@@ -414,25 +593,64 @@ const server = http.createServer(async (req, res) => {
         id: id('usr'), name, email, phone: phone || '', role, city, passwordHash: hashPassword(password),
         walletCents: 0, initials: initialsOf(name), verified: false, createdAt: nowIso(),
       };
+      let hirerProfile = null;
       db.users.push(user);
       if (role === 'freelancer' || role === 'both') {
         db.freelancers.push({
-          userId: user.id, profession: String(b.profession || 'General Practitioner'), specialty: String(b.specialty || 'General Practice'),
-          yearsExperience: 0, dailyRateCents: 150000, maxDistanceKm: 40, availableDates: [], skills: [], education: [],
+          userId: user.id,
+          profession: String(b.profession || 'General Practitioner').slice(0, 80),
+          specialty: String(b.specialty || 'General Practice').slice(0, 80),
+          yearsExperience: Math.max(0, Math.min(50, Number(b.yearsExperience) || 0)),
+          dailyRateCents: Math.max(20000, Math.min(2000000, Math.round(Number(b.dailyRateCents) || 150000))),
+          maxDistanceKm: Math.max(1, Math.min(300, Number(b.maxDistanceKm) || 40)),
+          availableDates: [], skills: [], education: [],
           certifications: [], bio: '', rating: 0, reviewsCount: 0, completedGigs: 0, verified: false,
           city, lat: cityCoords(city)[0] + 0.01, lng: cityCoords(city)[1] + 0.01,
         });
       }
       if (role === 'hirer' || role === 'both') {
-        db.hirers.push({
-          userId: user.id, practiceName: String(b.practiceName || `${name} Practice`), practiceType: String(b.practiceType || 'Private Practice'),
-          registrationNumber: String(b.registrationNumber || ''), contactPerson: name, city, address: city, staffCount: 0,
-        });
+        hirerProfile = {
+          userId: user.id,
+          practiceName: String(b.practiceName || `${name} Practice`).slice(0, 120),
+          practiceType: String(b.practiceType || 'Private Practice').slice(0, 60),
+          registrationNumber: String(b.registrationNumber || '').slice(0, 60),
+          contactPerson: String(b.contactPerson || name).slice(0, 80),
+          city, address: city, staffCount: 0,
+        };
+        db.hirers.push(hirerProfile);
       }
-      const t = token();
-      db.sessions.push({ token: t, userId: user.id, createdAt: nowIso() });
-      persist();
-      return send(res, 201, { token: t, user: publicUser(user) });
+
+      const workosRes = await provisionWorkosAccount({
+        name,
+        email,
+        password,
+        role,
+        city,
+        practiceName: hirerProfile?.practiceName || '',
+        practiceType: hirerProfile?.practiceType || '',
+        medigigUserId: user.id,
+      }).catch(() => null);
+
+      if (workosRes?.ok && workosRes.workosUserId) {
+        user.workosUserId = workosRes.workosUserId;
+        if (hirerProfile && workosRes.workosOrgId) {
+          hirerProfile.workosOrgId = workosRes.workosOrgId;
+        }
+      }
+
+      const session = issueSession(user, req, res);
+      if (IS_VERCEL) await flushPersist();
+      else persist();
+      return send(res, 201, {
+        token: session.jwt,
+        user: publicUser(user),
+        rbac: session.rbac,
+        workos: {
+          provisioned: Boolean(workosRes?.ok),
+          userId: workosRes?.workosUserId || null,
+          orgId: workosRes?.workosOrgId || null,
+        },
+      });
     }
 
     if (pathname === '/api/auth/login' && method === 'POST') {
@@ -442,24 +660,121 @@ const server = http.createServer(async (req, res) => {
       if (!user || !verifyPassword(String(b.password || ''), user.passwordHash)) {
         return sendErr(res, 401, 'Email or password is incorrect.');
       }
-      const t = token();
-      db.sessions.push({ token: t, userId: user.id, createdAt: nowIso() });
+      const session = issueSession(user, req, res);
       persist();
-      return send(res, 200, { token: t, user: publicUser(user) });
+      return send(res, 200, { token: session.jwt, user: publicUser(user), rbac: session.rbac });
+    }
+
+    if ((pathname === '/api/auth/workos/authorize' || pathname === '/api/auth/workos/invite') && method === 'GET') {
+      const callbackUrl = `${requestOriginUrl(req)}/api/auth/callback`;
+      const invitationToken = url.searchParams.get('invitation_token') || '';
+      const screenHint = invitationToken ? 'sign-up' : (url.searchParams.get('screen_hint') === 'sign-up' ? 'sign-up' : 'sign-in');
+      const stateJwt = signJwt({ nonce: token(), screenHint }, 600);
+      const authUrl = getAuthKitAuthorizeUrl({
+        redirectUri: callbackUrl,
+        state: stateJwt,
+        screenHint,
+        invitationToken: invitationToken || undefined,
+      });
+      if (url.searchParams.get('format') === 'json') {
+        return send(res, 200, { configured: Boolean(authUrl), url: authUrl, callbackUrl });
+      }
+      if (!authUrl) {
+        return sendErr(res, 400, 'WorkOS AuthKit Redirect requires WORKOS_CLIENT_ID in environment secrets.', { callbackUrl });
+      }
+      res.writeHead(302, { Location: authUrl });
+      return res.end();
+    }
+
+    if (pathname === '/api/auth/workos/reset-password' && method === 'POST') {
+      const b = await readBody(req);
+      const resReset = await confirmWorkosPasswordReset({
+        token: String(b.token || '').trim(),
+        newPassword: String(b.newPassword || ''),
+      });
+      if (!resReset.ok) return sendErr(res, 400, resReset.error || 'Could not reset password.');
+      return send(res, 200, { ok: true, email: resReset.user?.email || null });
+    }
+
+    if (pathname === '/api/auth/callback' && method === 'GET') {
+      const code = url.searchParams.get('code') || '';
+      const state = url.searchParams.get('state') || '';
+      if (!code || !verifyJwt(state)) {
+        res.writeHead(302, { Location: '/?auth_error=invalid_state' });
+        return res.end();
+      }
+      const result = await authenticateAuthKitCode({ code });
+      if (!result.ok || !result.user?.email) {
+        res.writeHead(302, { Location: '/?auth_error=workos_exchange_failed' });
+        return res.end();
+      }
+      const email = String(result.user.email).trim().toLowerCase();
+      let user = db.users.find((u) => u.email === email);
+      if (!user) {
+        const medigigRole = medigigRoleFromWorkosRole(result.rbacRole, 'freelancer');
+        const fullName = [result.user.first_name, result.user.last_name].filter(Boolean).join(' ') || email.split('@')[0];
+        user = {
+          id: id('usr'),
+          name: fullName,
+          email,
+          phone: '',
+          role: medigigRole,
+          city: String(result.user.metadata?.city || 'Johannesburg'),
+          passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+          walletCents: 0,
+          initials: initialsOf(fullName),
+          verified: Boolean(result.user.email_verified),
+          workosUserId: result.user.id,
+          createdAt: nowIso(),
+        };
+        db.users.push(user);
+        if (medigigRole === 'freelancer' || medigigRole === 'both') {
+          db.freelancers.push({
+            userId: user.id, profession: 'General Practitioner', specialty: 'General Practice',
+            yearsExperience: 0, dailyRateCents: 150000, maxDistanceKm: 40, availableDates: [],
+            skills: [], education: [], certifications: [], bio: '', rating: 0, reviewsCount: 0,
+            completedGigs: 0, verified: false, city: user.city,
+            lat: cityCoords(user.city)[0] + 0.01, lng: cityCoords(user.city)[1] + 0.01,
+          });
+        }
+        if (medigigRole === 'hirer' || medigigRole === 'both') {
+          db.hirers.push({
+            userId: user.id, practiceName: `${fullName} Practice`, practiceType: 'Private Practice',
+            registrationNumber: '', contactPerson: fullName, city: user.city, address: user.city,
+            staffCount: 1, workosOrgId: result.organizationId || undefined,
+          });
+        }
+      } else if (result.user.id && !user.workosUserId) {
+        user.workosUserId = result.user.id;
+      }
+      const session = issueSession(user, req, res);
+      if (IS_VERCEL) await flushPersist();
+      else persist();
+      res.writeHead(302, { Location: session.rbac.landingPath });
+      return res.end();
     }
 
     if (pathname === '/api/auth/logout' && method === 'POST') {
-      const header = req.headers.authorization || '';
-      const raw = header.startsWith('Bearer ') ? header.slice(7) : '';
-      db.sessions = db.sessions.filter((s) => s.token !== raw);
+      const ctx = authContext(req);
+      if (ctx?.via === 'cookie' && !hasValidCsrfForCookieMutation(req)) {
+        return sendErr(res, 403, 'Missing CSRF verification header.');
+      }
+      const raw = extractAuthToken(req).raw;
+      const claims = verifyJwt(raw);
+      if (claims?.jti) revokedJtis.add(claims.jti);
+      const tokenId = claims?.jti || raw;
+      if (tokenId) db.sessions = db.sessions.filter((s) => s.token !== tokenId);
+      setSessionCookie(req, res, '', 0);
       persist();
       return send(res, 200, { ok: true });
     }
 
     // ── me / profiles ─────────────────────────────────────────────────────
     if (pathname === '/api/me' && method === 'GET') {
-      const user = authUser(req);
+      const ctx = authContext(req);
+      const user = ctx?.user;
       if (!user) return send(res, 200, { user: null });
+      const rbac = rbacForMedigigRole(user.role);
       return send(res, 200, {
         user: publicUser(user),
         freelancer: findFreelancer(user.id) || null,
@@ -467,6 +782,13 @@ const server = http.createServer(async (req, res) => {
         wallet: walletSummary(user.id),
         paymentMethods: db.paymentMethods[user.id] || [],
         unread: db.notifications.filter((n) => n.userId === user.id && !n.read).length,
+        rbac: {
+          role: rbac.rbacRole,
+          permissions: rbac.permissions,
+          landingPath: rbac.landingPath,
+          dualAccess: rbac.dualAccess,
+          verifiedVia: ctx?.claims ? 'jwt' : 'session',
+        },
       });
     }
 
@@ -1126,7 +1448,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/posts' && method === 'POST') {
-      const user = requireAuth(req, res);
+      const user = requireAdmin(req, res);
       if (!user) return;
       const b = await readBody(req);
       const post = {
@@ -1371,7 +1693,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/hub/campaigns' && method === 'POST') {
-      const user = requireAuth(req, res);
+      const user = requireAdmin(req, res);
       if (!user) return;
       const b = await readBody(req);
       const subject = String(b.subject || '').trim().slice(0, 140);
@@ -1404,7 +1726,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/hub/invite' && method === 'POST') {
-      const user = requireAuth(req, res);
+      const user = requireAdmin(req, res);
       if (!user) return;
       const b = await readBody(req);
       const pro = findUser(b.freelancerId);
@@ -1438,7 +1760,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/hub/integrations' && method === 'PUT') {
-      const user = requireAuth(req, res);
+      const user = requireAdmin(req, res);
       if (!user) return;
       const b = await readBody(req);
       db.integrations = {
@@ -1450,6 +1772,195 @@ const server = http.createServer(async (req, res) => {
       };
       persist();
       return send(res, 200, { integrations: db.integrations });
+    }
+
+    if (pathname === '/api/workos/status' && method === 'GET') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const status = await workosStatus();
+      return send(res, 200, {
+        ...status,
+        callbackUrl: `${requestOriginUrl(req)}/api/auth/callback`,
+      });
+    }
+
+    if (pathname === '/api/workos/roles' && method === 'GET') {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const roles = await listWorkosRoles();
+      return send(res, 200, {
+        roles,
+        currentRbac: rbacForMedigigRole(user.role),
+        authkitEnabled: Boolean(process.env.WORKOS_CLIENT_ID),
+        callbackUrl: `${requestOriginUrl(req)}/api/auth/callback`,
+      });
+    }
+
+    if (pathname === '/api/admin/overview' && method === 'GET') {
+      const admin = requireAdmin(req, res);
+      if (!admin) return;
+      const roles = await listWorkosRoles();
+      return send(res, 200, {
+        authorized: true,
+        rbacRole: 'admin',
+        managedUsers: db.users.map((u) => {
+          const r = rbacForMedigigRole(u.role);
+          return {
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            rbacRole: r.rbacRole,
+            landingPath: r.landingPath,
+            city: u.city,
+            workosUserId: u.workosUserId || null,
+          };
+        }),
+        workosRoles: roles,
+        metrics: {
+          totalUsers: db.users.length,
+          admins: db.users.filter((u) => ['hirer', 'both'].includes(u.role)).length,
+          customers: db.users.filter((u) => u.role === 'freelancer').length,
+          openShifts: db.posts.filter((p) => p.status === 'open').length,
+          pendingApplicants: db.bookings.filter((b) => b.hirerId === admin.id && b.status === 'requested').length,
+        },
+      });
+    }
+
+    if (pathname === '/api/admin/assign-role' && method === 'POST') {
+      const admin = requireAdmin(req, res);
+      if (!admin) return;
+      const b = await readBody(req);
+      const target = findUser(String(b.userId || ''));
+      if (!target) return sendErr(res, 404, 'User not found.');
+      const nextRbac = b.rbacRole === 'admin' ? 'admin' : b.rbacRole === 'customer' ? 'customer' : null;
+      if (!nextRbac) return sendErr(res, 400, 'Specify a valid RBAC role (admin or customer).');
+      target.role = nextRbac === 'admin' ? (target.role === 'both' ? 'both' : 'hirer') : 'freelancer';
+      if (target.role === 'hirer' && !findHirer(target.id)) {
+        db.hirers.push({
+          userId: target.id, practiceName: `${target.name} Practice`, practiceType: 'Private Practice',
+          registrationNumber: '', contactPerson: target.name, city: target.city, address: target.city, staffCount: 1,
+        });
+      }
+      if (target.role === 'freelancer' && !findFreelancer(target.id)) {
+        db.freelancers.push({
+          userId: target.id, profession: 'General Practitioner', specialty: 'General Practice',
+          yearsExperience: 2, dailyRateCents: 150000, maxDistanceKm: 40, availableDates: [],
+          skills: [], education: [], certifications: [], bio: '', rating: 5.0, reviewsCount: 0,
+          completedGigs: 0, verified: Boolean(target.verified), city: target.city,
+          lat: cityCoords(target.city)[0] + 0.01, lng: cityCoords(target.city)[1] + 0.01,
+        });
+      }
+      const wosSync = target.workosUserId
+        ? await updateWorkosUserRbacRole({ workosUserId: target.workosUserId, medigigRole: target.role }).catch(() => ({ ok: false }))
+        : { ok: false, skipped: true };
+      if (IS_VERCEL) await flushPersist();
+      else persist();
+      return send(res, 200, {
+        user: publicUser(target),
+        rbac: rbacForMedigigRole(target.role),
+        workos: wosSync,
+      });
+    }
+
+    if (pathname === '/api/hub/provision-user' && method === 'POST') {
+      const actor = requireAdmin(req, res);
+      if (!actor) return;
+      const b = await readBody(req);
+      const name = String(b.name || '').trim();
+      const email = String(b.email || '').trim().toLowerCase();
+      const password = String(b.password || '');
+      const role = ['freelancer', 'hirer', 'both'].includes(b.role) ? b.role : 'hirer';
+      const city = String(b.city || actor.city || 'Johannesburg').trim();
+      if (!name || name.length < 2) return sendErr(res, 400, 'Please enter the user’s full name.');
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return sendErr(res, 400, 'Please enter a valid email address.');
+      if (password.length < 8) return sendErr(res, 400, 'Temporary password must be at least 8 characters.');
+      if (db.users.some((u) => u.email === email)) return sendErr(res, 409, 'An account with this email already exists.');
+
+      const actorHirer = findHirer(actor.id);
+      const practiceName = String(b.practiceName || actorHirer?.practiceName || `${name} Practice`).slice(0, 120);
+      const practiceType = String(b.practiceType || actorHirer?.practiceType || 'Private Hospital').slice(0, 60);
+
+      const newUser = {
+        id: id('usr'),
+        name,
+        email,
+        phone: String(b.phone || '').trim(),
+        role,
+        city,
+        passwordHash: hashPassword(password),
+        walletCents: 0,
+        initials: initialsOf(name),
+        verified: true,
+        createdAt: nowIso(),
+      };
+      db.users.push(newUser);
+
+      if (role === 'freelancer' || role === 'both') {
+        db.freelancers.push({
+          userId: newUser.id,
+          profession: String(b.profession || 'Registered Nurse').slice(0, 80),
+          specialty: String(b.specialty || 'General Ward').slice(0, 80),
+          yearsExperience: Math.max(0, Math.min(50, Number(b.yearsExperience) || 3)),
+          dailyRateCents: Math.max(20000, Math.min(2000000, Math.round(Number(b.dailyRateCents) || 120000))),
+          maxDistanceKm: 45,
+          availableDates: [],
+          skills: [],
+          education: [],
+          certifications: [],
+          bio: '',
+          rating: 5.0,
+          reviewsCount: 0,
+          completedGigs: 0,
+          verified: true,
+          city,
+          lat: cityCoords(city)[0] + 0.01,
+          lng: cityCoords(city)[1] + 0.01,
+        });
+      }
+
+      if (role === 'hirer' || role === 'both') {
+        db.hirers.push({
+          userId: newUser.id,
+          practiceName,
+          practiceType,
+          registrationNumber: String(actorHirer?.registrationNumber || '').slice(0, 60),
+          contactPerson: name,
+          city,
+          address: actorHirer?.address || city,
+          staffCount: actorHirer?.staffCount || 1,
+        });
+      }
+
+      const workosRes = await provisionWorkosAccount({
+        name,
+        email,
+        password,
+        role,
+        city,
+        practiceName,
+        practiceType,
+        medigigUserId: newUser.id,
+      }).catch(() => null);
+
+      if (workosRes?.ok && workosRes.workosUserId) {
+        newUser.workosUserId = workosRes.workosUserId;
+        const h = findHirer(newUser.id);
+        if (h && workosRes.workosOrgId) h.workosOrgId = workosRes.workosOrgId;
+      }
+
+      notify(actor.id, 'accepted', 'Account created via WorkOS', `${name} (${role}) has been provisioned in WorkOS and added to MediGig.`, {});
+      if (IS_VERCEL) await flushPersist();
+      else persist();
+      return send(res, 201, {
+        user: publicUser(newUser),
+        workos: {
+          provisioned: Boolean(workosRes?.ok),
+          userId: workosRes?.workosUserId || null,
+          orgId: workosRes?.workosOrgId || null,
+          error: workosRes?.error,
+        },
+      });
     }
 
     if (pathname === '/api/demo-leads' && method === 'POST') {

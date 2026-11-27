@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, Award, BadgeCheck, BellRing, Calculator, Check, Copy, FileSearch,
-  Megaphone, Plug, Send, Smartphone, Sparkles, Stethoscope, Users, Webhook,
+  Megaphone, Plug, Send, Smartphone, Sparkles, Stethoscope, UserPlus, Users, Webhook,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { CITIES, PROFESSIONS, cn, fmtDate, relativeTime, zar } from '../lib/utils';
-import type { Booking, HubData } from '../lib/types';
-import { Badge, Button, EmptyState, Field, Input, SectionTitle, Segmented, Select, Textarea } from './ui';
+import type { Booking, HubData, Role } from '../lib/types';
+import { Badge, Button, Field, Input, SectionTitle, Segmented, Select, Textarea } from './ui';
 import { PdfViewer, PdfViewerModal } from './PdfViewer';
 
 type HubTab = 'pdf' | 'resources' | 'agency' | 'portal';
@@ -19,8 +19,8 @@ const SAMPLE_DOCS = [
 ];
 
 export function OperationsHub() {
-  const { me, mode, refresh, toast } = useApp();
-  const isHiring = mode === 'hire';
+  const { me, mode, rbacRole, refresh, toast } = useApp();
+  const isHiring = mode === 'hire' && rbacRole === 'admin';
   const [tab, setTab] = useState<HubTab>('pdf');
   const [selectedPdf, setSelectedPdf] = useState(SAMPLE_DOCS[0].path);
   const [modalPdf, setModalPdf] = useState<{ url: string; title: string } | null>(null);
@@ -46,6 +46,20 @@ export function OperationsHub() {
   const [wlTagline, setWlTagline] = useState('');
   const [payrollPartner, setPayrollPartner] = useState('Sage Payroll SA');
 
+  // WorkOS directory & team provisioning
+  const [workosInfo, setWorkosInfo] = useState<Awaited<ReturnType<typeof api.workosStatus>> | null>(null);
+  const [rbacOverview, setRbacOverview] = useState<Awaited<ReturnType<typeof api.adminOverview>> | null>(null);
+  const [rolesData, setRolesData] = useState<Awaited<ReturnType<typeof api.workosRoles>> | null>(null);
+  const [provForm, setProvForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    role: 'hirer' as Role,
+    city: 'Johannesburg',
+    profession: 'Registered Nurse',
+    practiceName: '',
+  });
+
   // clinical calculators
   const [calcWeight, setCalcWeight] = useState('70');
   const [calcAge, setCalcAge] = useState('42');
@@ -58,14 +72,23 @@ export function OperationsHub() {
 
   const load = useCallback(async () => {
     try {
-      const [h, b] = await Promise.all([api.hub(), api.bookings()]);
+      const [h, b, wos, roles, adminOv] = await Promise.all([
+        api.hub(),
+        api.bookings(),
+        api.workosStatus().catch(() => null),
+        api.workosRoles().catch(() => null),
+        rbacRole === 'admin' ? api.adminOverview().catch(() => null) : Promise.resolve(null),
+      ]);
       setHub(h);
       setBookings(b.bookings);
       setWlName(h.integrations.whiteLabelName);
       setWlTagline(h.integrations.appTagline);
       setPayrollPartner(h.integrations.payrollPartner);
+      if (wos) setWorkosInfo(wos);
+      if (roles) setRolesData(roles);
+      if (adminOv) setRbacOverview(adminOv);
     } catch {}
-  }, []);
+  }, [rbacRole]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -140,6 +163,38 @@ export function OperationsHub() {
       await load();
     } catch (err: any) {
       toast(err?.message || 'Could not save settings.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function provisionTeamUser(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await api.provisionUser({
+        ...provForm,
+        practiceName: provForm.practiceName || me?.hirer?.practiceName || 'Partner Facility',
+      });
+      toast(
+        res.workos?.provisioned
+          ? `${res.user.name} created in WorkOS (${res.workos.userId}).`
+          : `${res.user.name} created in MediGig.`,
+        'success',
+      );
+      setProvForm({
+        name: '',
+        email: '',
+        password: '',
+        role: 'hirer',
+        city: 'Johannesburg',
+        profession: 'Registered Nurse',
+        practiceName: '',
+      });
+      await load();
+      await refresh();
+    } catch (err: any) {
+      toast(err?.message || 'Could not provision account.', 'error');
     } finally {
       setBusy(false);
     }
@@ -576,6 +631,170 @@ export function OperationsHub() {
                 ))}
               </div>
               <Button size="sm" variant="outline" loading={busy} onClick={saveWhiteLabel} icon={<Check className="h-3.5 w-3.5" />}>Save integration webhooks</Button>
+            </div>
+          </section>
+
+          <section className="card p-4 sm:p-5 lg:col-span-2">
+            <SectionTitle
+              eyebrow="WorkOS AuthKit & RBAC"
+              title="Role-Based Access Control (customer vs. admin)"
+              sub="Single login flow with WorkOS JWT role inspection and server-protected routes (/customer-dashboard vs. /admin-dashboard)."
+              action={
+                <span className={cn('text-[11px] font-semibold', workosInfo?.configured ? 'text-emerald-700' : 'text-amber-700')}>
+                  {workosInfo?.configured ? `${workosInfo.usersCount} WorkOS users · ${workosInfo.orgsCount} orgs` : 'Connecting WorkOS'}
+                </span>
+              }
+            />
+
+            <div className="mb-5 grid gap-3 sm:grid-cols-3">
+              {(rolesData?.roles || workosInfo?.roles || []).map((role) => (
+                <div key={role.id} className="rounded-xl border border-teal-900/10 bg-white p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-bold text-ink-950">{role.name}</span>
+                    <span className="font-mono text-[10px] font-semibold text-teal-800">{role.slug}</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-600">{role.description || 'WorkOS Environment Role'}</p>
+                  <div className="mt-2 font-mono text-[10px] text-slate-400">
+                    Route: {role.slug === 'admin' ? '/admin-dashboard' : '/customer-dashboard'}
+                  </div>
+                </div>
+              ))}
+              <div className="rounded-xl border border-teal-900/10 bg-[#f6faf8] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold text-ink-950">AuthKit Callback Route</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const uri = rolesData?.callbackUrl || workosInfo?.callbackUrl || `${window.location.origin}/api/auth/callback`;
+                      navigator.clipboard?.writeText(uri).catch(() => {});
+                      toast('Callback URI copied.', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-700 hover:underline"
+                  >
+                    <Copy className="h-3 w-3" /> Copy URI
+                  </button>
+                </div>
+                <div className="mt-1 truncate font-mono text-[10px] text-teal-800">
+                  {rolesData?.callbackUrl || workosInfo?.callbackUrl || '/api/auth/callback'}
+                </div>
+                <div className="mt-2 text-[11px] text-slate-600">
+                  {rolesData?.authkitEnabled ? 'Hosted AuthKit SSO active' : 'Set WORKOS_CLIENT_ID to enable hosted AuthKit redirect alongside password login'}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  {rbacOverview ? 'RBAC User Directory & Route Guards' : 'Synced WorkOS accounts'}
+                </div>
+                {rbacOverview?.managedUsers?.length ? (
+                  <div className="divide-y divide-teal-900/8 rounded-xl border border-teal-900/10 bg-white">
+                    {rbacOverview.managedUsers.slice(0, 7).map((u) => (
+                      <div key={u.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12px]">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-ink-950">{u.name}</div>
+                          <div className="truncate text-[11px] text-slate-500">
+                            {u.email} · <span className="font-mono text-[10px]">{u.landingPath}</span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className={cn('text-[11px] font-semibold', u.rbacRole === 'admin' ? 'text-teal-800' : 'text-slate-600')}>
+                            {u.rbacRole}
+                          </span>
+                          {u.id !== me?.user?.id && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              loading={busy}
+                              onClick={async () => {
+                                const next = u.rbacRole === 'admin' ? 'customer' : 'admin';
+                                setBusy(true);
+                                try {
+                                  await api.assignRbacRole(u.id, next);
+                                  toast(`${u.name} updated to RBAC role "${next}".`, 'success');
+                                  await load();
+                                  await refresh();
+                                } catch (err: any) {
+                                  toast(err?.message || 'Could not update role.', 'error');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              Make {u.rbacRole === 'admin' ? 'customer' : 'admin'}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (workosInfo?.users || []).length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-teal-900/15 p-4 text-center text-[11px] text-slate-500">
+                    New user registrations and provisioned team accounts appear here automatically.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-teal-900/8 rounded-xl border border-teal-900/10 bg-white">
+                    {workosInfo!.users.slice(0, 6).map((wu) => (
+                      <div key={wu.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-[12px]">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-ink-950">
+                            {[wu.firstName, wu.lastName].filter(Boolean).join(' ') || wu.email}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-500">{wu.email}</div>
+                        </div>
+                        <div className="text-right font-mono text-[10px] text-teal-800">
+                          {wu.id.slice(0, 14)}…
+                          <div className="font-sans text-[10px] text-slate-400">
+                            {String(wu.metadata?.rbacRole || wu.metadata?.role || 'customer')}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {isHiring ? (
+                <form onSubmit={provisionTeamUser} className="space-y-3 rounded-2xl border border-teal-900/10 bg-[#f7fbf9] p-4">
+                  <div className="text-[12px] font-bold text-ink-950">Create WorkOS user & assign RBAC role</div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <Input placeholder="Full name" value={provForm.name} onChange={(e) => setProvForm((f) => ({ ...f, name: e.target.value }))} required />
+                    <Select value={provForm.role} onChange={(e) => setProvForm((f) => ({ ...f, role: e.target.value as Role }))}>
+                      <option value="hirer">Admin · Facility Approver</option>
+                      <option value="freelancer">Customer · Medical Professional</option>
+                      <option value="both">Admin + Customer (Both)</option>
+                    </Select>
+                    <Input type="email" placeholder="Work email" value={provForm.email} onChange={(e) => setProvForm((f) => ({ ...f, email: e.target.value }))} required />
+                    <Input type="password" placeholder="Temp password (8+ chars)" value={provForm.password} onChange={(e) => setProvForm((f) => ({ ...f, password: e.target.value }))} required />
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <Select value={provForm.city} onChange={(e) => setProvForm((f) => ({ ...f, city: e.target.value }))}>
+                      {CITIES.map((c) => <option key={c}>{c}</option>)}
+                    </Select>
+                    {provForm.role === 'hirer' ? (
+                      <Input placeholder="Facility / clinic name" value={provForm.practiceName} onChange={(e) => setProvForm((f) => ({ ...f, practiceName: e.target.value }))} />
+                    ) : (
+                      <Select value={provForm.profession} onChange={(e) => setProvForm((f) => ({ ...f, profession: e.target.value }))}>
+                        {PROFESSIONS.map((p) => <option key={p}>{p}</option>)}
+                      </Select>
+                    )}
+                  </div>
+                  <Button type="submit" size="sm" loading={busy} icon={<UserPlus className="h-3.5 w-3.5" />}>
+                    Provision account in WorkOS
+                  </Button>
+                </form>
+              ) : (
+                <div className="rounded-2xl border border-teal-900/10 bg-[#f7fbf9] p-4 text-[12px] text-slate-600">
+                  <div className="font-bold text-ink-950">Active WorkOS RBAC Session</div>
+                  <p className="mt-1">
+                    Signed in as <span className="font-semibold text-ink-950">{me?.user?.email}</span> with role <span className="font-mono font-semibold text-teal-800">{rbacRole}</span> (routed to <span className="font-mono text-[11px]">/customer-dashboard</span>).
+                  </p>
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    Admin routes (`/admin-dashboard` and `/api/admin/*`) are protected and require the <span className="font-mono">admin</span> WorkOS role.
+                  </p>
+                </div>
+              )}
             </div>
           </section>
         </div>

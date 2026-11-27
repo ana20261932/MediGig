@@ -1,5 +1,14 @@
 export type Role = 'freelancer' | 'hirer' | 'both';
+export type RbacRole = 'customer' | 'admin';
 export type Mode = 'work' | 'hire';
+
+export interface RbacInfo {
+  role: RbacRole;
+  permissions: string[];
+  landingPath: '/admin-dashboard' | '/customer-dashboard';
+  dualAccess?: boolean;
+  verifiedVia?: 'jwt' | 'session';
+}
 
 export interface User {
   id: string;
@@ -7,11 +16,13 @@ export interface User {
   email: string;
   phone: string;
   role: Role;
+  rbacRole?: RbacRole;
   city: string;
   walletCents: number;
   initials?: string;
   avatarUrl?: string | null;
   verified?: boolean;
+  workosUserId?: string;
   createdAt: string;
 }
 
@@ -61,6 +72,7 @@ export interface Hirer {
   city: string;
   address: string;
   staffCount: number;
+  workosOrgId?: string;
 }
 
 export interface Wallet {
@@ -86,6 +98,7 @@ export interface MeResponse {
   wallet: Wallet | null;
   paymentMethods: PaymentMethod[];
   unread: number;
+  rbac?: RbacInfo;
 }
 
 export type BookingStatus =

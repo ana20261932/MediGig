@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, BadgeCheck, BriefcaseMedical, Building2, Check, Eye, EyeOff, HeartPulse, Lock, Mail, MapPin, Phone, ShieldCheck, Sparkles, Stethoscope, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeCheck, Building2, Check, Eye, EyeOff, HeartPulse, KeyRound, Lock, Mail, MapPin, ShieldCheck, Sparkles, Stethoscope } from 'lucide-react';
+import { api } from '../lib/api';
 import { useApp } from '../lib/context';
 import { cn, PROFESSIONS, CITIES } from '../lib/utils';
 import type { Role } from '../lib/types';
 import { Button, Field, Input, Modal, Select } from './ui';
 
 const ROLE_CARDS: { role: Role; title: string; sub: string; icon: React.ReactNode }[] = [
-  { role: 'freelancer', title: 'I want to get hired', sub: 'Find freelance medical jobs & shifts', icon: <Stethoscope className="h-5 w-5" /> },
-  { role: 'hirer', title: 'I want to hire', sub: 'Hire medical professionals for your clinic', icon: <Building2 className="h-5 w-5" /> },
-  { role: 'both', title: 'Both', sub: 'Work and hire on MediGig ZA', icon: <HeartPulse className="h-5 w-5" /> },
+  { role: 'freelancer', title: 'Medical professional', sub: 'Find locum shifts & direct bookings', icon: <Stethoscope className="h-5 w-5" /> },
+  { role: 'hirer', title: 'Clinic / hospital', sub: 'Hire & approve shifts via WorkOS org', icon: <Building2 className="h-5 w-5" /> },
+  { role: 'both', title: 'Both roles', sub: 'Work shifts & manage a facility', icon: <HeartPulse className="h-5 w-5" /> },
 ];
 
 const DEMOS = [
@@ -19,13 +20,16 @@ const DEMOS = [
 ];
 
 export function AuthPanel() {
-  const { authOpen, closeAuth, authIntent, authRole, login, register, toast } = useApp();
-  const [tab, setTab] = useState<'signin' | 'signup'>(authIntent);
+  const { authOpen, closeAuth, authIntent, authRole, resetToken, clearResetToken, login, register } = useApp();
+  const [tab, setTab] = useState<'signin' | 'signup' | 'reset'>(authIntent);
   const [role, setRole] = useState<Role>(authRole);
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [resetDone, setResetDone] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
+  const [authkit, setAuthkit] = useState<{ configured: boolean; url: string | null; callbackUrl: string } | null>(null);
   const [form, setForm] = useState({
     name: '', email: '', phone: '', password: '', city: 'Johannesburg',
     profession: 'General Practitioner', specialty: 'General Practice', yearsExperience: '5', dailyRate: '1800', maxDistanceKm: '40',
@@ -39,7 +43,10 @@ export function AuthPanel() {
     setRole(authRole);
     setStep(1);
     setError('');
+    setResetDone(false);
+    setNewPassword('');
     setBusy(false);
+    api.authkitUrl().then(setAuthkit).catch(() => {});
   }, [authOpen, authIntent, authRole]);
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -111,18 +118,18 @@ export function AuthPanel() {
       open={authOpen}
       onClose={closeAuth}
       size="lg"
-      title={tab === 'signin' ? 'Welcome back' : 'Join MediGig ZA'}
-      subtitle={tab === 'signin' ? 'Sign in to your wallet, bookings and AI copilot.' : 'Free to join. Escrow only when you book a shift.'}
+      title={tab === 'reset' ? 'Set a new password' : tab === 'signin' ? 'Welcome back' : 'Create your MediGig account'}
+      subtitle={tab === 'reset' ? 'Confirm your WorkOS password reset to regain access.' : tab === 'signin' ? 'Sign in to your schedule, bookings, and escrow wallet.' : 'Accounts and facility workspaces are provisioned via WorkOS User Management.'}
       className="sm:max-w-4xl"
     >
       <div className="grid gap-6 lg:grid-cols-[1.05fr_.95fr]">
         <div>
-          <div className="mb-4 flex rounded-full border border-teal-900/10 bg-white/60 p-1">
+          <div className="mb-4 flex rounded-xl border border-teal-900/10 bg-[#f3f7f5] p-1">
             {(['signup', 'signin'] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => { setTab(t); setError(''); setStep(1); }}
-                className={cn('flex-1 rounded-full px-4 py-2 text-[12px] font-bold transition', tab === t ? 'bg-ink-900 text-white shadow' : 'text-ink-700/70 hover:text-ink-900')}
+                className={cn('flex-1 rounded-lg px-4 py-2 text-[12px] font-bold transition', tab === t ? 'bg-[#062e28] text-white' : 'text-ink-700/70 hover:text-ink-900')}
               >
                 {t === 'signup' ? 'Create account' : 'Sign in'}
               </button>
@@ -134,7 +141,51 @@ export function AuthPanel() {
           )}
 
           <AnimatePresence mode="wait">
-            {tab === 'signin' ? (
+            {tab === 'reset' ? (
+              <motion.form
+                key="reset"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError('');
+                  if (newPassword.length < 8) return setError('Password must be at least 8 characters.');
+                  setBusy(true);
+                  try {
+                    await api.confirmPasswordReset(resetToken, newPassword);
+                    setResetDone(true);
+                    clearResetToken();
+                  } catch (err: any) {
+                    setError(err?.message || 'Password reset failed.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                initial={{ opacity: 0, x: 8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -8 }}
+                className="space-y-4"
+              >
+                {resetDone ? (
+                  <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-[12px] text-emerald-900">
+                    <div className="font-bold">Password updated</div>
+                    <p>Your WorkOS password has been reset. You can now sign in with your new password.</p>
+                    <Button type="button" className="w-full" onClick={() => setTab('signin')}>Continue to sign in</Button>
+                  </div>
+                ) : (
+                  <>
+                    <Field label="New password" hint="At least 8 characters">
+                      <Input
+                        type={showPw ? 'text' : 'password'}
+                        placeholder="••••••••"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Button type="submit" className="w-full" loading={busy}>Update password</Button>
+                  </>
+                )}
+              </motion.form>
+            ) : tab === 'signin' ? (
               <motion.form key="signin" onSubmit={submitSignin} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -8 }} className="space-y-4">
                 <Field label="Email">
                   <div className="relative">
@@ -152,6 +203,19 @@ export function AuthPanel() {
                   </div>
                 </Field>
                 <Button type="submit" className="w-full" loading={busy} icon={<ArrowRight className="h-4 w-4" />}>Sign in</Button>
+                {authkit?.configured && authkit.url && (
+                  <a
+                    href={authkit.url}
+                    target={typeof window !== 'undefined' && window.self !== window.top ? '_blank' : undefined}
+                    rel={typeof window !== 'undefined' && window.self !== window.top ? 'noopener noreferrer' : undefined}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-900/15 bg-white px-4 py-2.5 text-[12px] font-bold text-ink-950 transition hover:bg-[#f2f7f5]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-teal-700" /> Continue with WorkOS AuthKit
+                  </a>
+                )}
+                <div className="rounded-xl border border-teal-900/10 bg-[#f6faf8] px-3 py-2 text-[11px] text-slate-600">
+                  Single unified login: your WorkOS RBAC claim routes <span className="font-semibold text-ink-900">admin</span> accounts to <span className="font-mono text-[10px]">/admin-dashboard</span> and <span className="font-semibold text-ink-900">customer</span> accounts to <span className="font-mono text-[10px]">/customer-dashboard</span>.
+                </div>
                 <p className="text-center text-[11px] text-slate-500">
                   New here? <button type="button" onClick={() => setTab('signup')} className="font-semibold text-teal-700 hover:underline">Create an account</button>
                 </p>
@@ -284,8 +348,8 @@ export function AuthPanel() {
           <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-brand-500/25 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-16 -left-10 h-48 w-48 rounded-full bg-amber-400/10 blur-3xl" />
           <div className="relative">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.14em] text-mint-100/80">
-              <ShieldCheck className="h-3 w-3 text-brand-400" /> Demo workspace
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-brand-400">
+              <ShieldCheck className="h-3.5 w-3.5" /> Role-based dashboards
             </div>
             <h3 className="mt-3 text-xl font-extrabold tracking-tight">Skip the form. Look around.</h3>
             <p className="mt-1 text-[11px] leading-relaxed text-mint-100/60">Three seeded accounts — one hirer, one professional, one that does both. Password is <span className="font-mono text-mint-200">demo1234</span>.</p>

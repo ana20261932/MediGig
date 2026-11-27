@@ -593,6 +593,22 @@ export function persist() {
   }, 40);
 }
 
+export async function flushPersist() {
+  if (writeTimer) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+  }
+  try {
+    const tmp = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+    fs.renameSync(tmp, DB_FILE);
+  } catch {}
+  try {
+    const { syncDbToSupabase } = await import('./supabase.js');
+    await syncDbToSupabase(db);
+  } catch {}
+}
+
 export function resetDb() {
   const fresh = seedDb();
   for (const key of Object.keys(db)) delete db[key];
