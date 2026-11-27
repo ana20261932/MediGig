@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,10 +38,12 @@ async function executeSql(query) {
 
 async function main() {
   const dbPath = path.join(ROOT, 'server', 'data', 'db.json');
-  if (!fs.existsSync(dbPath)) {
-    throw new Error(`db.json not found at ${dbPath}`);
+  let db;
+  if (fs.existsSync(dbPath)) {
+    db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+  } else {
+    ({ db } = await import('../server/db.js'));
   }
-  const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
 
   if (!SUPABASE_ACCESS_TOKEN) {
     console.log('No SUPABASE_ACCESS_TOKEN provided; running PostgREST upsert sync via server/supabase.js...');
