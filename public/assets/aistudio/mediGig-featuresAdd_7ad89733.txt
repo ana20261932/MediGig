@@ -1,0 +1,143 @@
+mediGig features
+
+Add: Design a user interface component that can render and display a PDF document from a provided file path. Include basic navigation controls like zoom, page turning, and a scrollable viewport.Add a feature to extract text from the uploaded PDF document and implement a search function that allows the user to find specific keywords or phrases within the file contentHere’s a more polished, concise version:# High-Value Add-Ons for a Locum Medical Staffing App
+
+The strongest add-ons help automate onboarding, verify attendance, speed up payments, and prepare clinicians to work at unfamiliar facilities.
+
+## Onboarding and compliance
+
+- **Reusable credential wallet:** Let clinicians submit licenses, professional indemnity, and identity or background checks once, then reuse them across bookings. In South Africa, this could include HPCSA and KYC verification.
+
+- **Automated pre-shift packs:** Send facility guides, access details, and orientation checklists before a shift. Track whether required documents have been read or signed.
+
+- **Expiry alerts:** Notify clinicians and administrators before licenses, insurance, or mandatory training expire.
+
+## Shift operations and time tracking
+
+- **GPS check-in and shift timers:** Confirm on-site arrival and record hours worked to reduce timesheet disputes.
+
+- **Smart shift matching:** Recommend shifts based on specialty, location, rate, availability, and qualifications.
+
+- **Shift swaps and conflict alerts:** Flag double bookings, understaffing, and overtime risks; support swaps with approval workflows.
+
+## Billing, payouts, and travel
+
+- **Automated timesheets and invoicing:** Turn approved shift records into payroll, client invoices, and clear payout summaries.
+
+- **Fast payouts:** Offer rapid settlement after shifts are verified, alongside standard EFT or payment options.
+
+- **Travel and accommodation tools:** Link travel details, lodging, and expense claims to each assignment.
+
+## Communication and on-shift support
+
+- **In-app messaging and masked calls:** Coordinate shifts while keeping personal phone numbers private.
+
+- **Post-shift feedback:** Gather quick ratings and operational feedback from both facilities and clinicians.
+
+- **Clinical resources:** Provide links to local protocols, calculators, or telehealth workflows where appropriate
+
+Platforms and resources in this space include LocumSTAFF, Med App, and StatDoctor. The right feature set depends on your target region, compliance requirements—such as POPIA and HPCSA—and the workflows you need to support.0
+
+Core Features
+
+1. Staff Scheduling & Shift Management
+
+Create shifts instantly and post them on a custom-branded staffing marketplace mobile app
+
+Auto-schedule staff when they request shifts through the app
+
+Open shift creation at facilities
+
+2. Credential & Document Management
+
+Manage staff credentials, licenses, and documents in one place
+
+Automated compliance tracking to keep workforce credentials up to date
+
+3. Applicant Tracking System (ATS)
+
+Recruit, hire, onboard, and place candidates in contract and permanent roles
+
+Integrated with multiple job boards
+
+4. Web & Mobile App Job Boards
+
+Web and app-based job boards
+
+Personalized job invites or self-service applications
+
+5. Staffing CRM System
+
+Clock-in / clock-out tracking with custom mobile app
+
+Breaks tracked, geo-located and live-tracked
+
+Automatically synced to the admin portal for full visibility
+
+6. Multi-Channel Communication
+
+Email, SMS, and in-app messaging channels
+
+Instant workforce communication and engagement
+
+7. Candidate Matching System (AI)
+
+AI-powered matching of skills, experience, availability to job requirements
+
+8. Automated Accounting & Invoicing
+
+One-click invoice generation to bill facilities
+
+Built specifically for healthcare staffing billing workflows
+
+9. Dashboard & Analytics
+
+Real-time bird's-eye view of staff, shifts, revenue, and growth metrics
+
+10. Customer Portal & App
+
+Facilities get transparency into staff schedules, documents, and time cards
+
+11. Custom-Branded (White-Label) Staffing App
+
+Your own branded marketplace app on Google Play and the App Store
+
+Brand discovery when clinicians search "nursing jobs" or "healthcare shifts"
+
+Reported results: 4x more organic candidates, 20% increase in usage and engagement
+
+12. Automated Payroll
+
+Payroll integration partners for accurate, on-time staff payments
+
+13. Candidate Onboarding & Engagement
+
+Self-registration and document upload via mobile app
+
+Customized forms for direct document submission
+
+14. Mass Email & SMS Campaigns
+
+Build SMS/email workflows, target individuals or groups, automate messaging
+
+15. AI & Automation
+
+Automates candidate engagement, hiring, and staffing workflows
+
+16. Custom API Integrations
+
+Integrates with your existing tools to run the entire agency in one place
+
+Additional Platform Highlights
+
+Home Tab — company-wide announcements, personalized staff recognition and gifts
+
+Star-rated apps on Google Play, App Store, and G2
+
+Full lifecycle coverage — sourcing → recruiting → credentialing → onboarding → scheduling → placements → payroll → invoicing → redeployment
+
+Mobile-first design — flexibility and self-service options for clinicians
+
+Demo booking / lead capture form built into the site
+
+Translate
