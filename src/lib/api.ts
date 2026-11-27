@@ -50,14 +50,14 @@ export const api = {
   health: () => request<any>('/api/health', { auth: false }),
   stats: () => request<{ professionals: number; practices: number; gigs: number; paidOutCents: number; avgFillHours: number; cities: number }>('/api/stats', { auth: false }),
 
-  authkitUrl: () => request<{ configured: boolean; url: string | null; callbackUrl: string; signUpUrl?: string; inviteUrl?: string; resetPasswordUrl?: string }>('/api/auth/workos/authorize?format=json', { auth: false }),
+  authkitUrl: () => request<{ configured: boolean; url: string | null; callbackUrl: string; initiateLoginUrl?: string; signOutUrl?: string; signUpUrl?: string; inviteUrl?: string; resetPasswordUrl?: string }>('/api/auth/workos/authorize?format=json', { auth: false }),
   confirmPasswordReset: (token: string, newPassword: string) =>
     request<{ ok: boolean; email?: string | null }>('/api/auth/workos/reset-password', { method: 'POST', body: { token, newPassword }, auth: false }),
   login: (email: string, password: string) =>
     request<{ token: string; user: User; rbac?: RbacInfo }>('/api/auth/login', { method: 'POST', body: { email, password } }),
   register: (body: Record<string, any>) =>
     request<{ token: string; user: User; rbac?: RbacInfo; workos?: any }>('/api/auth/register', { method: 'POST', body }),
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: () => request<{ ok: boolean; workosLogoutUrl?: string | null }>('/api/auth/logout', { method: 'POST' }),
   me: () => request<MeResponse>('/api/me'),
 
   updateProfile: (body: Partial<User>) => request<{ user: User }>('/api/profile', { method: 'PUT', body }),
@@ -109,7 +109,7 @@ export const api = {
     request<{ ok: boolean }>('/api/demo-leads', { method: 'POST', body, auth: false }),
 
   workosStatus: () => request<{ configured: boolean; authkitEnabled?: boolean; callbackUrl?: string; usersCount: number; orgsCount: number; roles?: { id: string; slug: string; name: string; description?: string; permissions: string[] }[]; users: { id: string; email: string; firstName: string; lastName: string; emailVerified: boolean; createdAt: string; metadata?: Record<string, any> }[]; error?: string }>('/api/workos/status'),
-  workosRoles: () => request<{ roles: { id: string; slug: string; name: string; description?: string; permissions: string[] }[]; currentRbac: RbacInfo; authkitEnabled: boolean; callbackUrl: string; signUpUrl?: string; inviteUrl?: string; resetPasswordUrl?: string }>('/api/workos/roles'),
+  workosRoles: () => request<{ roles: { id: string; slug: string; name: string; description?: string; permissions: string[] }[]; currentRbac: RbacInfo; authkitEnabled: boolean; callbackUrl: string; initiateLoginUrl?: string; signOutUrl?: string; signUpUrl?: string; inviteUrl?: string; resetPasswordUrl?: string }>('/api/workos/roles'),
   adminOverview: () => request<{ authorized: boolean; rbacRole: RbacRole; managedUsers: { id: string; name: string; email: string; role: Role; rbacRole: RbacRole; landingPath: string; city: string; workosUserId: string | null }[]; workosRoles: any[]; metrics: any }>('/api/admin/overview'),
   assignRbacRole: (userId: string, rbacRole: RbacRole) => request<{ user: User; rbac: RbacInfo; workos: any }>('/api/admin/assign-role', { method: 'POST', body: { userId, rbacRole } }),
   provisionUser: (body: { name: string; email: string; password: string; role: Role; city: string; phone?: string; profession?: string; specialty?: string; dailyRateCents?: number; practiceName?: string; practiceType?: string }) =>

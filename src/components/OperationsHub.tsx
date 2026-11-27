@@ -676,6 +676,8 @@ export function OperationsHub() {
                 </div>
                 <div className="mt-1.5 space-y-1 font-mono text-[10px] text-teal-800">
                   <div className="truncate" title={rolesData?.callbackUrl}>Callback: {rolesData?.callbackUrl || '/api/auth/callback'}</div>
+                  <div className="truncate" title={rolesData?.initiateLoginUrl}>Login URI: {rolesData?.initiateLoginUrl || '/api/auth/workos/authorize'}</div>
+                  <div className="truncate" title={rolesData?.signOutUrl}>Sign-out: {rolesData?.signOutUrl || '/'}</div>
                   <div className="truncate" title={rolesData?.signUpUrl}>Sign-up: {rolesData?.signUpUrl || 'https://urbane-coffee-48-staging.authkit.app/signup'}</div>
                   <div className="truncate" title={rolesData?.inviteUrl}>Invite: {rolesData?.inviteUrl || 'https://urbane-coffee-48-staging.authkit.app/invite'}</div>
                   <div className="truncate" title={rolesData?.resetPasswordUrl}>Reset: {rolesData?.resetPasswordUrl || 'https://urbane-coffee-48-staging.authkit.app/reset-password'}</div>

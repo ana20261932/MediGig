@@ -13,6 +13,7 @@ import {
   confirmWorkosPasswordReset,
   getAuthKitAuthorizeUrl,
   getAuthKitUrls,
+  getWorkosLogoutUrl,
   listWorkosRoles,
   medigigRoleFromWorkosRole,
   provisionWorkosAccount,
@@ -146,7 +147,7 @@ function setSessionCookie(req, res, jwt, maxAgeSec = 60 * 60 * 24 * 7) {
   appendSetCookie(res, attrs.join('; '));
 }
 
-function issueSession(user, req, res) {
+function issueSession(user, req, res, extra = {}) {
   const jti = token();
   const rbac = rbacForMedigigRole(user.role);
   const h = findHirer(user.id);
@@ -156,10 +157,11 @@ function issueSession(user, req, res) {
     email: user.email,
     role: rbac.rbacRole,
     medigig_role: user.role,
-    permissions: rbac.permissions,
+    permissions: Array.isArray(extra.permissions) && extra.permissions.length ? extra.permissions : rbac.permissions,
     landing_path: rbac.landingPath,
     workos_user_id: user.workosUserId || null,
-    org_id: h?.workosOrgId || null,
+    workos_sid: extra.workosSessionId || null,
+    org_id: extra.organizationId || h?.workosOrgId || null,
   });
   db.sessions.push({ token: jti, userId: user.id, createdAt: nowIso() });
   setSessionCookie(req, res, jwt);
@@ -666,10 +668,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { token: session.jwt, user: publicUser(user), rbac: session.rbac });
     }
 
-    if ((pathname === '/api/auth/workos/authorize' || pathname === '/api/auth/workos/invite' || pathname === '/api/auth/workos/signup' || pathname === '/api/auth/workos/reset-password') && method === 'GET') {
-      const callbackUrl = `${requestOriginUrl(req)}/api/auth/callback`;
+    if ((pathname === '/api/auth/workos/authorize' || pathname === '/api/auth/workos/initiate' || pathname === '/api/auth/workos/invite' || pathname === '/api/auth/workos/signup' || pathname === '/api/auth/workos/reset-password') && method === 'GET') {
+      const origin = requestOriginUrl(req);
+      const callbackUrl = `${origin}/api/auth/callback`;
       const invitationToken = url.searchParams.get('invitation_token') || '';
       const passwordResetToken = url.searchParams.get('token') || '';
+      const loginHint = url.searchParams.get('login_hint') || '';
+      const organizationId = url.searchParams.get('organization_id') || '';
       const screenHint = invitationToken || pathname === '/api/auth/workos/signup'
         ? 'sign-up'
         : (url.searchParams.get('screen_hint') === 'sign-up' ? 'sign-up' : 'sign-in');
@@ -679,6 +684,8 @@ const server = http.createServer(async (req, res) => {
         state: stateJwt,
         screenHint,
         invitationToken: invitationToken || undefined,
+        loginHint: loginHint || undefined,
+        organizationId: organizationId || undefined,
       });
       const hostedUrls = getAuthKitUrls();
       if (url.searchParams.get('format') === 'json') {
@@ -686,6 +693,8 @@ const server = http.createServer(async (req, res) => {
           configured: Boolean(authUrl),
           url: authUrl,
           callbackUrl,
+          initiateLoginUrl: `${origin}/api/auth/workos/authorize`,
+          signOutUrl: `${origin}/`,
           ...hostedUrls,
         });
       }
@@ -725,7 +734,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/auth/callback' && method === 'GET') {
       const code = url.searchParams.get('code') || '';
       const state = url.searchParams.get('state') || '';
-      if (!code || !verifyJwt(state)) {
+      if (!code || (state && !verifyJwt(state))) {
         res.writeHead(302, { Location: '/?auth_error=invalid_state' });
         return res.end();
       }
@@ -735,16 +744,16 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       }
       const email = String(result.user.email).trim().toLowerCase();
+      const targetMedigigRole = medigigRoleFromWorkosRole(result.rbacRole, 'freelancer');
+      const fullName = [result.user.first_name, result.user.last_name].filter(Boolean).join(' ') || email.split('@')[0];
       let user = db.users.find((u) => u.email === email);
       if (!user) {
-        const medigigRole = medigigRoleFromWorkosRole(result.rbacRole, 'freelancer');
-        const fullName = [result.user.first_name, result.user.last_name].filter(Boolean).join(' ') || email.split('@')[0];
         user = {
           id: id('usr'),
           name: fullName,
           email,
           phone: '',
-          role: medigigRole,
+          role: targetMedigigRole,
           city: String(result.user.metadata?.city || 'Johannesburg'),
           passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
           walletCents: 0,
@@ -754,26 +763,43 @@ const server = http.createServer(async (req, res) => {
           createdAt: nowIso(),
         };
         db.users.push(user);
-        if (medigigRole === 'freelancer' || medigigRole === 'both') {
-          db.freelancers.push({
-            userId: user.id, profession: 'General Practitioner', specialty: 'General Practice',
-            yearsExperience: 0, dailyRateCents: 150000, maxDistanceKm: 40, availableDates: [],
-            skills: [], education: [], certifications: [], bio: '', rating: 0, reviewsCount: 0,
-            completedGigs: 0, verified: false, city: user.city,
-            lat: cityCoords(user.city)[0] + 0.01, lng: cityCoords(user.city)[1] + 0.01,
-          });
+      } else {
+        if (result.user.id) user.workosUserId = result.user.id;
+        if (result.user.email_verified) user.verified = true;
+        if (result.rbacRole === 'admin') {
+          if (user.role !== 'both') user.role = 'hirer';
+        } else {
+          user.role = 'freelancer';
         }
-        if (medigigRole === 'hirer' || medigigRole === 'both') {
+      }
+
+      if ((user.role === 'freelancer' || user.role === 'both') && !findFreelancer(user.id)) {
+        db.freelancers.push({
+          userId: user.id, profession: 'General Practitioner', specialty: 'General Practice',
+          yearsExperience: 0, dailyRateCents: 150000, maxDistanceKm: 40, availableDates: [],
+          skills: [], education: [], certifications: [], bio: '', rating: 0, reviewsCount: 0,
+          completedGigs: 0, verified: Boolean(user.verified), city: user.city,
+          lat: cityCoords(user.city)[0] + 0.01, lng: cityCoords(user.city)[1] + 0.01,
+        });
+      }
+      if (user.role === 'hirer' || user.role === 'both') {
+        const existingHirer = findHirer(user.id);
+        if (!existingHirer) {
           db.hirers.push({
             userId: user.id, practiceName: `${fullName} Practice`, practiceType: 'Private Practice',
             registrationNumber: '', contactPerson: fullName, city: user.city, address: user.city,
             staffCount: 1, workosOrgId: result.organizationId || undefined,
           });
+        } else if (result.organizationId) {
+          existingHirer.workosOrgId = result.organizationId;
         }
-      } else if (result.user.id && !user.workosUserId) {
-        user.workosUserId = result.user.id;
       }
-      const session = issueSession(user, req, res);
+
+      const session = issueSession(user, req, res, {
+        workosSessionId: result.workosSessionId,
+        organizationId: result.organizationId,
+        permissions: result.permissions,
+      });
       if (IS_VERCEL) await flushPersist();
       else persist();
       res.writeHead(302, { Location: session.rbac.landingPath });
@@ -792,7 +818,10 @@ const server = http.createServer(async (req, res) => {
       if (tokenId) db.sessions = db.sessions.filter((s) => s.token !== tokenId);
       setSessionCookie(req, res, '', 0);
       persist();
-      return send(res, 200, { ok: true });
+      const workosLogoutUrl = claims?.workos_sid
+        ? getWorkosLogoutUrl({ sessionId: claims.workos_sid, returnTo: `${requestOriginUrl(req)}/` })
+        : null;
+      return send(res, 200, { ok: true, workosLogoutUrl });
     }
 
     // ── me / profiles ─────────────────────────────────────────────────────
@@ -1813,12 +1842,15 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/workos/roles' && method === 'GET') {
       const user = requireAuth(req, res);
       if (!user) return;
+      const origin = requestOriginUrl(req);
       const roles = await listWorkosRoles();
       return send(res, 200, {
         roles,
         currentRbac: rbacForMedigigRole(user.role),
         authkitEnabled: Boolean(process.env.WORKOS_CLIENT_ID),
-        callbackUrl: `${requestOriginUrl(req)}/api/auth/callback`,
+        callbackUrl: `${origin}/api/auth/callback`,
+        initiateLoginUrl: `${origin}/api/auth/workos/authorize`,
+        signOutUrl: `${origin}/`,
         ...getAuthKitUrls(),
       });
     }

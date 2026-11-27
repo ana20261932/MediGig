@@ -127,6 +127,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
+        if (typeof window !== 'undefined') {
+          const params = new URLSearchParams(window.location.search);
+          const authErr = params.get('auth_error');
+          if (authErr) {
+            toast(
+              authErr === 'invalid_state'
+                ? 'WorkOS sign-in link expired or invalid. Please sign in again.'
+                : 'WorkOS AuthKit sign-in could not be completed. Please try again.',
+              'error',
+            );
+            params.delete('auth_error');
+            const nextSearch = params.toString();
+            window.history.replaceState(null, '', window.location.pathname + (nextSearch ? `?${nextSearch}` : ''));
+            setAuthIntent('signin');
+            setAuthOpen(true);
+          }
+        }
         await refresh();
       } catch (err) {
         console.error('Session initialization error:', err);
@@ -141,7 +158,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [refresh]);
+  }, [refresh, toast]);
 
   // Enforce RBAC route guards on /admin-dashboard vs /customer-dashboard
   const enforceRouteGuard = useCallback((pathname: string, currentMe: MeResponse | null) => {
@@ -282,12 +299,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [pushUrl, toast]);
 
   const logout = useCallback(async () => {
-    try { await api.logout(); } catch {}
+    let workosLogoutUrl: string | null = null;
+    try {
+      const res = await api.logout();
+      workosLogoutUrl = res?.workosLogoutUrl || null;
+    } catch {}
     setToken(null);
     setMe(null);
     setViewState('home');
     setAiOpen(false);
     replaceUrl('/');
+    if (workosLogoutUrl && typeof window !== 'undefined' && window.self === window.top) {
+      try {
+        const u = new URL(workosLogoutUrl);
+        if (u.protocol === 'https:' && u.hostname === 'api.workos.com') {
+          window.location.assign(u.toString());
+          return;
+        }
+      } catch {}
+    }
     toast('Signed out.', 'info');
   }, [replaceUrl, toast]);
 

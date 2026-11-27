@@ -92,13 +92,16 @@ export async function listWorkosRoles() {
   if (!apiKey()) return [];
   const res = await workosFetch('/authorization/roles');
   if (!res.ok || !Array.isArray(res.data?.data)) return [];
-  return res.data.data.map((r) => ({
-    id: r.id,
-    slug: r.slug,
-    name: r.name,
-    description: r.description,
-    permissions: Array.isArray(r.permissions) ? r.permissions : [],
-  }));
+  const order = { admin: 0, customer: 1, member: 2 };
+  return res.data.data
+    .map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      description: r.description,
+      permissions: Array.isArray(r.permissions) ? r.permissions : [],
+    }))
+    .sort((a, b) => (order[a.slug] ?? 9) - (order[b.slug] ?? 9));
 }
 
 export async function workosStatus() {
@@ -156,7 +159,14 @@ export function getAuthKitUrls() {
   };
 }
 
-export function getAuthKitAuthorizeUrl({ redirectUri, state, screenHint, invitationToken } = {}) {
+export function getWorkosLogoutUrl({ sessionId, returnTo } = {}) {
+  if (!sessionId) return null;
+  const params = new URLSearchParams({ session_id: String(sessionId) });
+  if (returnTo) params.set('return_to', String(returnTo));
+  return `${WORKOS_BASE}/user_management/sessions/logout?${params.toString()}`;
+}
+
+export function getAuthKitAuthorizeUrl({ redirectUri, state, screenHint, invitationToken, loginHint, organizationId } = {}) {
   const cid = clientId();
   if (!cid || !redirectUri) return null;
   const params = new URLSearchParams({
@@ -168,6 +178,8 @@ export function getAuthKitAuthorizeUrl({ redirectUri, state, screenHint, invitat
   if (state) params.set('state', state);
   if (screenHint === 'sign-up' || screenHint === 'sign-in') params.set('screen_hint', screenHint);
   if (invitationToken) params.set('invitation_token', invitationToken);
+  if (loginHint) params.set('login_hint', loginHint);
+  if (organizationId) params.set('organization_id', organizationId);
   return `${WORKOS_BASE}/user_management/authorize?${params.toString()}`;
 }
 
@@ -226,6 +238,7 @@ export async function authenticateAuthKitCode({ code }) {
     ok: true,
     user,
     organizationId: membershipOrgId,
+    workosSessionId: claims?.sid || null,
     rbacRole: roleSlug === 'admin' ? 'admin' : 'customer',
     permissions: Array.isArray(claims?.permissions) ? claims.permissions : rbacForMedigigRole(roleSlug === 'admin' ? 'hirer' : 'freelancer').permissions,
   };
