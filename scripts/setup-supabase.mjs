@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-const SUPABASE_PROJECT_REF = process.env.SUPABASE_PROJECT_REF || 'vhxdebxbctkauiuyygnj';
+const SUPABASE_PROJECT_REF = process.env.SUPABASE_PROJECT_REF || 'kppytyiudsmrufsfndfs';
 const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN || '';
 
 const migrationFile = path.join(ROOT, 'supabase', 'migrations', '20261126_medigig_features.sql');

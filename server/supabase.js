@@ -21,7 +21,7 @@ const ROOT = path.resolve(__dirname, '..');
 })();
 
 export function getSupabase() {
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://vhxdebxbctkauiuyygnj.supabase.co';
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://kppytyiudsmrufsfndfs.supabase.co';
   const key =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_ANON_KEY ||
@@ -42,7 +42,7 @@ export async function testSupabaseConnection() {
     return {
       ok: true,
       project: 'MediGig Database',
-      url: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://vhxdebxbctkauiuyygnj.supabase.co',
+      url: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://kppytyiudsmrufsfndfs.supabase.co',
       usersCount: data?.length || 0,
     };
   } catch (err) {

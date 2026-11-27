@@ -1292,7 +1292,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {
         provider: 'supabase',
         project: 'MediGig Database',
-        ref: 'vhxdebxbctkauiuyygnj',
+        ref: process.env.SUPABASE_PROJECT_REF || 'kppytyiudsmrufsfndfs',
         connected: conn.ok,
         details: conn,
         tables: {

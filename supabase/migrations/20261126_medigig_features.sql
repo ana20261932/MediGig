@@ -257,3 +257,7 @@ CREATE POLICY "Allow all for service_role and anon demo_leads" ON demo_leads FOR
 
 DROP POLICY IF EXISTS "Allow all for service_role and anon integrations" ON integrations;
 CREATE POLICY "Allow all for service_role and anon integrations" ON integrations FOR ALL TO anon, authenticated, service_role USING (true) WITH CHECK (true);
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
