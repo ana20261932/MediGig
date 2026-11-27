@@ -12,6 +12,7 @@ import {
   authenticateAuthKitCode,
   confirmWorkosPasswordReset,
   getAuthKitAuthorizeUrl,
+  getAuthKitUrls,
   listWorkosRoles,
   medigigRoleFromWorkosRole,
   provisionWorkosAccount,
@@ -665,10 +666,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { token: session.jwt, user: publicUser(user), rbac: session.rbac });
     }
 
-    if ((pathname === '/api/auth/workos/authorize' || pathname === '/api/auth/workos/invite') && method === 'GET') {
+    if ((pathname === '/api/auth/workos/authorize' || pathname === '/api/auth/workos/invite' || pathname === '/api/auth/workos/signup' || pathname === '/api/auth/workos/reset-password') && method === 'GET') {
       const callbackUrl = `${requestOriginUrl(req)}/api/auth/callback`;
       const invitationToken = url.searchParams.get('invitation_token') || '';
-      const screenHint = invitationToken ? 'sign-up' : (url.searchParams.get('screen_hint') === 'sign-up' ? 'sign-up' : 'sign-in');
+      const passwordResetToken = url.searchParams.get('token') || '';
+      const screenHint = invitationToken || pathname === '/api/auth/workos/signup'
+        ? 'sign-up'
+        : (url.searchParams.get('screen_hint') === 'sign-up' ? 'sign-up' : 'sign-in');
       const stateJwt = signJwt({ nonce: token(), screenHint }, 600);
       const authUrl = getAuthKitAuthorizeUrl({
         redirectUri: callbackUrl,
@@ -676,8 +680,30 @@ const server = http.createServer(async (req, res) => {
         screenHint,
         invitationToken: invitationToken || undefined,
       });
+      const hostedUrls = getAuthKitUrls();
       if (url.searchParams.get('format') === 'json') {
-        return send(res, 200, { configured: Boolean(authUrl), url: authUrl, callbackUrl });
+        return send(res, 200, {
+          configured: Boolean(authUrl),
+          url: authUrl,
+          callbackUrl,
+          ...hostedUrls,
+        });
+      }
+      if (pathname === '/api/auth/workos/invite') {
+        const dest = new URL(hostedUrls.inviteUrl);
+        if (invitationToken) dest.searchParams.set('invitation_token', invitationToken);
+        res.writeHead(302, { Location: dest.toString() });
+        return res.end();
+      }
+      if (pathname === '/api/auth/workos/signup') {
+        res.writeHead(302, { Location: hostedUrls.signUpUrl });
+        return res.end();
+      }
+      if (pathname === '/api/auth/workos/reset-password') {
+        const dest = new URL(hostedUrls.resetPasswordUrl);
+        if (passwordResetToken) dest.searchParams.set('token', passwordResetToken);
+        res.writeHead(302, { Location: dest.toString() });
+        return res.end();
       }
       if (!authUrl) {
         return sendErr(res, 400, 'WorkOS AuthKit Redirect requires WORKOS_CLIENT_ID in environment secrets.', { callbackUrl });
@@ -1793,6 +1819,7 @@ const server = http.createServer(async (req, res) => {
         currentRbac: rbacForMedigigRole(user.role),
         authkitEnabled: Boolean(process.env.WORKOS_CLIENT_ID),
         callbackUrl: `${requestOriginUrl(req)}/api/auth/callback`,
+        ...getAuthKitUrls(),
       });
     }
 

@@ -29,7 +29,16 @@ export function AuthPanel() {
   const [resetDone, setResetDone] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
-  const [authkit, setAuthkit] = useState<{ configured: boolean; url: string | null; callbackUrl: string } | null>(null);
+  const [authkit, setAuthkit] = useState<{ configured: boolean; url: string | null; callbackUrl: string; signUpUrl?: string; inviteUrl?: string; resetPasswordUrl?: string } | null>(null);
+  const safeHttpsUrl = (raw?: string | null) => {
+    if (!raw) return undefined;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'https:' ? u.toString() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const [form, setForm] = useState({
     name: '', email: '', phone: '', password: '', city: 'Johannesburg',
     profession: 'General Practitioner', specialty: 'General Practice', yearsExperience: '5', dailyRate: '1800', maxDistanceKm: '40',
@@ -203,9 +212,9 @@ export function AuthPanel() {
                   </div>
                 </Field>
                 <Button type="submit" className="w-full" loading={busy} icon={<ArrowRight className="h-4 w-4" />}>Sign in</Button>
-                {authkit?.configured && authkit.url && (
+                {authkit?.configured && safeHttpsUrl(authkit.url) && (
                   <a
-                    href={authkit.url}
+                    href={safeHttpsUrl(authkit.url)}
                     target={typeof window !== 'undefined' && window.self !== window.top ? '_blank' : undefined}
                     rel={typeof window !== 'undefined' && window.self !== window.top ? 'noopener noreferrer' : undefined}
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-900/15 bg-white px-4 py-2.5 text-[12px] font-bold text-ink-950 transition hover:bg-[#f2f7f5]"
@@ -216,9 +225,21 @@ export function AuthPanel() {
                 <div className="rounded-xl border border-teal-900/10 bg-[#f6faf8] px-3 py-2 text-[11px] text-slate-600">
                   Single unified login: your WorkOS RBAC claim routes <span className="font-semibold text-ink-900">admin</span> accounts to <span className="font-mono text-[10px]">/admin-dashboard</span> and <span className="font-semibold text-ink-900">customer</span> accounts to <span className="font-mono text-[10px]">/customer-dashboard</span>.
                 </div>
-                <p className="text-center text-[11px] text-slate-500">
-                  New here? <button type="button" onClick={() => setTab('signup')} className="font-semibold text-teal-700 hover:underline">Create an account</button>
-                </p>
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>
+                    New here? <button type="button" onClick={() => setTab('signup')} className="font-semibold text-teal-700 hover:underline">Create an account</button>
+                  </span>
+                  {safeHttpsUrl(authkit?.resetPasswordUrl) && (
+                    <a
+                      href={safeHttpsUrl(authkit?.resetPasswordUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-teal-700 hover:underline"
+                    >
+                      Reset password
+                    </a>
+                  )}
+                </div>
               </motion.form>
             ) : (
               <motion.form key="signup" onSubmit={submitSignup} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -8 }} className="space-y-4">
@@ -276,6 +297,16 @@ export function AuthPanel() {
                       </Field>
                     </div>
                     <Button type="submit" className="w-full" icon={<ArrowRight className="h-4 w-4" />}>Continue</Button>
+                    {safeHttpsUrl(authkit?.signUpUrl) && (
+                      <a
+                        href={safeHttpsUrl(authkit?.signUpUrl)}
+                        target={typeof window !== 'undefined' && window.self !== window.top ? '_blank' : undefined}
+                        rel={typeof window !== 'undefined' && window.self !== window.top ? 'noopener noreferrer' : undefined}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-900/15 bg-white px-4 py-2 text-[11px] font-bold text-ink-950 transition hover:bg-[#f2f7f5]"
+                      >
+                        <KeyRound className="h-3.5 w-3.5 text-teal-700" /> Sign up with WorkOS AuthKit
+                      </a>
+                    )}
                     <p className="text-center text-[11px] text-slate-500">
                       Already have an account? <button type="button" onClick={() => setTab('signin')} className="font-semibold text-teal-700 hover:underline">Sign in</button>
                     </p>

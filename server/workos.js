@@ -137,6 +137,25 @@ export async function workosStatus() {
   };
 }
 
+function sanitizeAuthKitUrl(raw, fallback) {
+  const candidate = String(raw || fallback || '').trim();
+  try {
+    const u = new URL(candidate);
+    if (u.protocol === 'https:' && (u.hostname.endsWith('.authkit.app') || u.hostname === 'api.workos.com')) {
+      return u.toString();
+    }
+  } catch {}
+  return fallback;
+}
+
+export function getAuthKitUrls() {
+  return {
+    signUpUrl: sanitizeAuthKitUrl(process.env.WORKOS_AUTHKIT_SIGNUP_URL, 'https://urbane-coffee-48-staging.authkit.app/signup'),
+    inviteUrl: sanitizeAuthKitUrl(process.env.WORKOS_AUTHKIT_INVITE_URL, 'https://urbane-coffee-48-staging.authkit.app/invite'),
+    resetPasswordUrl: sanitizeAuthKitUrl(process.env.WORKOS_AUTHKIT_RESET_PASSWORD_URL, 'https://urbane-coffee-48-staging.authkit.app/reset-password'),
+  };
+}
+
 export function getAuthKitAuthorizeUrl({ redirectUri, state, screenHint, invitationToken } = {}) {
   const cid = clientId();
   if (!cid || !redirectUri) return null;

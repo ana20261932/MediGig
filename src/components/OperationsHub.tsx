@@ -661,7 +661,7 @@ export function OperationsHub() {
               ))}
               <div className="rounded-xl border border-teal-900/10 bg-[#f6faf8] p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[11px] font-bold text-ink-950">AuthKit Callback Route</div>
+                  <div className="text-[11px] font-bold text-ink-950">AuthKit Endpoint URLs</div>
                   <button
                     type="button"
                     onClick={() => {
@@ -671,11 +671,14 @@ export function OperationsHub() {
                     }}
                     className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-700 hover:underline"
                   >
-                    <Copy className="h-3 w-3" /> Copy URI
+                    <Copy className="h-3 w-3" /> Copy Callback
                   </button>
                 </div>
-                <div className="mt-1 truncate font-mono text-[10px] text-teal-800">
-                  {rolesData?.callbackUrl || workosInfo?.callbackUrl || '/api/auth/callback'}
+                <div className="mt-1.5 space-y-1 font-mono text-[10px] text-teal-800">
+                  <div className="truncate" title={rolesData?.callbackUrl}>Callback: {rolesData?.callbackUrl || '/api/auth/callback'}</div>
+                  <div className="truncate" title={rolesData?.signUpUrl}>Sign-up: {rolesData?.signUpUrl || 'https://urbane-coffee-48-staging.authkit.app/signup'}</div>
+                  <div className="truncate" title={rolesData?.inviteUrl}>Invite: {rolesData?.inviteUrl || 'https://urbane-coffee-48-staging.authkit.app/invite'}</div>
+                  <div className="truncate" title={rolesData?.resetPasswordUrl}>Reset: {rolesData?.resetPasswordUrl || 'https://urbane-coffee-48-staging.authkit.app/reset-password'}</div>
                 </div>
                 <div className="mt-2 text-[11px] text-slate-600">
                   {rolesData?.authkitEnabled ? 'Hosted AuthKit SSO active' : 'Set WORKOS_CLIENT_ID to enable hosted AuthKit redirect alongside password login'}
